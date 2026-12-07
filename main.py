@@ -22,13 +22,12 @@ class TinyShakespeareDataset(Dataset):
 def generate(model: HChunking, config: ModelConfig):
   with torch.no_grad():
     model.eval()
-    generated = torch.tensor(list("Him".encode("utf-8")))
+    generated = torch.tensor(list("One word".encode("utf-8")))
     generated = generated.unsqueeze(0).to(config.device)
     while generated.shape[-1] < config.seq_len:
       predictions = model(generated)
       best = torch.argmax(predictions[:, -1, :], dim=-1)
       generated = torch.concat((generated, best.unsqueeze(0)), dim=-1)
-
     print(bytes(generated[0].tolist()).decode("utf-8", errors="replace"))
 
 
@@ -47,7 +46,6 @@ def main():
     eps=1e-8,
     weight_decay=0.01,
   )
-  
   for i in range(epochs):
     epoch_loss = 0
     model.train()
