@@ -1,0 +1,68 @@
+from typing import Any
+
+from models import HChunking, ModelConfig
+from torch.utils.data import (DataLoader, Dataset)
+import torch
+
+class TinyShakespeareDataset(Dataset):
+  def __init__(self, config:ModelConfig) -> None:
+    super().__init__()
+    self.config = config
+    with open("./dataset/shakespeare.txt", "r") as f:
+      text = f.read()
+      self.data = torch.tensor(list(text.encode("utf-8")))
+
+  def __len__(self):
+    return (len(self.data) // self.config.seq_len)
+
+  def __getitem__(self, index) -> Any:
+    return self.data[index*self.config.seq_len:(index+1)*self.config.seq_len], self.data[(index*self.config.seq_len)+1:(index+1)*self.config.seq_len+1]
+
+
+def generate(model: HChunking, config: ModelConfig):
+  with torch.no_grad():
+    model.eval()
+    generated = torch.tensor(list("Him".encode("utf-8")))
+    generated = generated.unsqueeze(0).to(config.device)
+    while generated.shape[-1] < config.seq_len:
+      predictions = model(generated)
+      best = torch.argmax(predictions[:, -1, :], dim=-1)
+      generated = torch.concat((generated, best.unsqueeze(0)), dim=-1)
+
+    print(bytes(generated[0].tolist()).decode("utf-8", errors="replace"))
+
+
+def main():
+  config = ModelConfig()
+  train_ds = TinyShakespeareDataset(config)
+  train_dl = DataLoader(dataset=train_ds, batch_size=32, shuffle=True)
+  model = HChunking(config)
+
+  model = model.to(config.device)
+  epochs = 100
+  optim = torch.optim.AdamW(
+    model.parameters(),
+    lr = 3e-4,
+    betas=(0.9, 0.999),
+    eps=1e-8,
+    weight_decay=0.01,
+  )
+  
+  for i in range(epochs):
+    epoch_loss = 0
+    model.train()
+    for x, y in train_dl:
+      x = x.to(config.device)
+      y = y.to(config.device)
+      optim.zero_grad()
+      predictions = model(x)
+      loss = torch.nn.functional.cross_entropy(predictions.view(-1, config.vocab_size), y.view(-1))
+      epoch_loss += loss.item()
+      loss.backward()
+      optim.step()
+
+    if i%10==0:
+      print(f"At epoch {i} loss is {epoch_loss/len(train_dl)}")
+      generate(model, config)
+    
+main()
