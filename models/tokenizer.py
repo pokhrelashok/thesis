@@ -66,7 +66,7 @@ class MainLayer(nn.Module):
   def forward(self, x):
     x = self.embedding(x)
     seq_len = x.size(1)
-    mask = self.causal_mask[:seq_len, :seq_len]
+    mask = self.get_buffer('causal_mask')[:seq_len, :seq_len]
     x = self.layers(x, mask=mask, is_causal=True)
     return self.lm_head(x)
 
