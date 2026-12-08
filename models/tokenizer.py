@@ -4,6 +4,7 @@ import torch.nn as nn
 import torch
 import torch.nn.functional as F
 from dataclasses import dataclass
+from utils import pack_and_pad
 
 @dataclass
 class ModelConfig():
@@ -16,7 +17,7 @@ class ModelConfig():
   device: torch.device = torch.device("mps")
   dtype: torch.dtype = torch.float32
   seq_len: int = 64
-  batch_size:int = 1
+  batch_size:int = 32
   boundry_prob = 0.5
 
 
@@ -38,7 +39,6 @@ class ByteEncoder(nn.Module):
       "causal_mask",
       nn.Transformer.generate_square_subsequent_mask(config.seq_len),
     ) 
-    self.router = RoutingModule(config=config)
     self.layers = nn.TransformerEncoder(
       layer,
       num_layers=2,
@@ -49,10 +49,7 @@ class ByteEncoder(nn.Module):
     x = self.embedding(x)
     seq_len = x.shape[1]
     mask = self.get_buffer('causal_mask')[:seq_len, :seq_len]
-    x = self.layers(x, mask=mask, is_causal = True)
-    boundry = self.router(x)
-    B, _, C = x.shape
-    return x[boundry].view(B, -1, C), x, boundry
+    return self.layers(x, mask=mask, is_causal = True)
 
 class ByteDecoder(nn.Module):
   def __init__(self, config:ModelConfig) -> None:
@@ -102,7 +99,7 @@ class RoutingModule(nn.Module):
     similarity = F.cosine_similarity(k, q, dim=-1)
     difference = (1 - similarity)/2
     difference = torch.cat((torch.ones((difference.shape[0], 1), device=x.device), difference), dim=-1)
-    return difference > self.config.boundry_prob
+    return difference
 
 
 class MainLayer(nn.Module):
@@ -137,9 +134,11 @@ class MainLayer(nn.Module):
 class HChunking(nn.Module):
   def __init__(self, config: ModelConfig):
     super().__init__()
+    self.config = config
     self.encoder = ByteEncoder(
       config=config
     )
+    self.router = RoutingModule(config=config)
     self.main_layer = MainLayer(
       config=config
     )
@@ -149,12 +148,23 @@ class HChunking(nn.Module):
     )
 
   def forward(self, x):
-    down_sampled, full, boundries = self.encoder(x)
-    processed = self.main_layer(down_sampled)
+    enc_out = self.encoder(x)
+    B, T, C = enc_out.shape
+    p = self.router(enc_out)
+    b = p > self.config.boundry_prob
+
+    # downsample to B, M, C for the batch
+    downsampled_x, _ = pack_and_pad(enc_out, b)
+
+    # return new_x, x, new_boundry
+    main_out = self.main_layer(downsampled_x)
+
+    # TODO: Smooth using EMA
+    smoothed = main_out
+
+    # upsample back to B, T, C
+    chunk_idx = torch.cumsum(b.long(), dim=1) - 1
+    idx = chunk_idx.unsqueeze(-1).expand(-1, -1, C)
+    upsampled_x = torch.gather(smoothed, dim=1, index=idx)
     
-    # Upsampling
-    K = boundries.int().cumsum(dim=-1)-1
-    idx = K.unsqueeze(-1).expand(-1, -1, processed.size(-1))
-    up_sampled = torch.gather(processed, dim=1, index=idx)
-    
-    return self.decoder(up_sampled + self.proj(full))
+    return self.decoder(upsampled_x + self.proj(enc_out))
