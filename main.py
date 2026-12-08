@@ -34,7 +34,7 @@ def generate(model: HChunking, config: ModelConfig):
 def main():
   config = ModelConfig()
   train_ds = TinyShakespeareDataset(config)
-  train_dl = DataLoader(dataset=train_ds, batch_size=32, shuffle=True)
+  train_dl = DataLoader(dataset=train_ds, batch_size=config.batch_size, shuffle=True)
   model = HChunking(config)
 
   model = model.to(config.device)

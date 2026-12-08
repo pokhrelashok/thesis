@@ -2,6 +2,7 @@ from typing import Any
 
 import torch.nn as nn
 import torch
+import torch.nn.functional as F
 from dataclasses import dataclass
 
 @dataclass
@@ -15,6 +16,8 @@ class ModelConfig():
   device: torch.device = torch.device("mps")
   dtype: torch.dtype = torch.float32
   seq_len: int = 64
+  batch_size:int = 1
+  boundry_prob = 0.5
 
 
 
@@ -35,6 +38,7 @@ class ByteEncoder(nn.Module):
       "causal_mask",
       nn.Transformer.generate_square_subsequent_mask(config.seq_len),
     ) 
+    self.router = RoutingModule(config=config)
     self.layers = nn.TransformerEncoder(
       layer,
       num_layers=2,
@@ -46,8 +50,9 @@ class ByteEncoder(nn.Module):
     seq_len = x.shape[1]
     mask = self.get_buffer('causal_mask')[:seq_len, :seq_len]
     x = self.layers(x, mask=mask, is_causal = True)
-    # return every 4rd item, dummy downsampling
-    return x[:, ::4, :], x
+    boundry = self.router(x)
+    B, _, C = x.shape
+    return x[boundry].view(B, -1, C), x, boundry
 
 class ByteDecoder(nn.Module):
   def __init__(self, config:ModelConfig) -> None:
@@ -78,6 +83,26 @@ class ByteDecoder(nn.Module):
     mask = self.get_buffer('causal_mask')[:seq_len, :seq_len]
     x = self.layers(x, mask=mask, is_causal = True)
     return self.lm_head(x)
+
+class RoutingModule(nn.Module):
+  def __init__(self, config: ModelConfig) -> None:
+    super().__init__()
+    self.config = config
+    self.Q = nn.Linear(config.embed_dim, config.embed_dim)
+    self.K = nn.Linear(config.embed_dim, config.embed_dim)
+
+  def forward(self, x: torch.Tensor) -> torch.Tensor:
+    # B, T, E
+    q = self.Q(x)
+    k = self.K(x)
+
+    k = k[:, :-1, :]
+    q = q[:, 1:, :]
+
+    similarity = F.cosine_similarity(k, q, dim=-1)
+    difference = (1 - similarity)/2
+    difference = torch.cat((torch.ones((difference.shape[0], 1), device=x.device), difference), dim=-1)
+    return difference > self.config.boundry_prob
 
 
 class MainLayer(nn.Module):
@@ -124,7 +149,12 @@ class HChunking(nn.Module):
     )
 
   def forward(self, x):
-    down_sampled, full = self.encoder(x)
+    down_sampled, full, boundries = self.encoder(x)
     processed = self.main_layer(down_sampled)
-    up_sampled = torch.repeat_interleave(processed, 4, dim=1)[:,:full.shape[1],:]
+    
+    # Upsampling
+    K = boundries.int().cumsum(dim=-1)-1
+    idx = K.unsqueeze(-1).expand(-1, -1, processed.size(-1))
+    up_sampled = torch.gather(processed, dim=1, index=idx)
+    
     return self.decoder(up_sampled + self.proj(full))
