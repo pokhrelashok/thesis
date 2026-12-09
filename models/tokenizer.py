@@ -147,11 +147,14 @@ class HChunking(nn.Module):
       config=config
     )
 
-  def forward(self, x):
+  def forward(self, x, debug=False) -> tuple[torch.Tensor, torch.Tensor]:
     enc_out = self.encoder(x)
     B, T, C = enc_out.shape
     p = self.router(enc_out)
     b = p > self.config.boundry_prob
+
+    if debug:
+      print(p[0])
 
     # downsample to B, M, C for the batch
     downsampled_x, _ = pack_and_pad(enc_out, b)
@@ -167,4 +170,4 @@ class HChunking(nn.Module):
     idx = chunk_idx.unsqueeze(-1).expand(-1, -1, C)
     upsampled_x = torch.gather(smoothed, dim=1, index=idx)
     
-    return self.decoder(upsampled_x + self.proj(enc_out))
+    return self.decoder(upsampled_x + self.proj(enc_out)), b

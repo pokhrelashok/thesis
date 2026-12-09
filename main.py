@@ -25,11 +25,20 @@ def generate(model: HChunking, config: ModelConfig):
     generated = torch.tensor(list("One word".encode("utf-8")))
     generated = generated.unsqueeze(0).to(config.device)
     while generated.shape[-1] < config.seq_len:
-      predictions = model(generated)
+      predictions, boundries = model(generated, debug=True)
       best = torch.argmax(predictions[:, -1, :], dim=-1)
       generated = torch.concat((generated, best.unsqueeze(0)), dim=-1)
-    print(bytes(generated[0].tolist()).decode("utf-8", errors="replace"))
+    boundries = boundries[0].tolist() #type: ignore
+    boundries.append(False)
+    print_with_boundries(generated[0].tolist(), boundries)
 
+def print_with_boundries(byte:list, boundries: list):
+    new_bytes=[]
+    for i in range(len(boundries)):
+      if boundries[i]:
+        new_bytes.append(ord("_"))
+      new_bytes.append(byte[i])
+    print(bytes(new_bytes).decode("utf-8", errors="replace"))
 
 def main():
   config = ModelConfig()
@@ -53,13 +62,13 @@ def main():
       x = x.to(config.device)
       y = y.to(config.device)
       optim.zero_grad()
-      predictions = model(x)
+      predictions, _ = model(x)
       loss = torch.nn.functional.cross_entropy(predictions.view(-1, config.vocab_size), y.view(-1))
       epoch_loss += loss.item()
       loss.backward()
       optim.step()
 
-    if i%10==0:
+    if i%5==0:
       print(f"At epoch {i} loss is {epoch_loss/len(train_dl)}")
       generate(model, config)
     
