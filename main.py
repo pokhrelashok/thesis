@@ -25,7 +25,7 @@ def generate(model: HChunking, config: ModelConfig):
     generated = torch.tensor(list("One word".encode("utf-8")))
     generated = generated.unsqueeze(0).to(config.device)
     while generated.shape[-1] < config.seq_len:
-      predictions, boundries = model(generated, debug=True)
+      predictions, _, boundries = model(generated, debug=False)
       best = torch.argmax(predictions[:, -1, :], dim=-1)
       generated = torch.concat((generated, best.unsqueeze(0)), dim=-1)
     boundries = boundries[0].tolist() #type: ignore
@@ -62,8 +62,8 @@ def main():
       x = x.to(config.device)
       y = y.to(config.device)
       optim.zero_grad()
-      predictions, _ = model(x)
-      loss = torch.nn.functional.cross_entropy(predictions.view(-1, config.vocab_size), y.view(-1))
+      predictions, ratio_loss, _ = model(x)
+      loss = torch.nn.functional.cross_entropy(predictions.view(-1, config.vocab_size), y.view(-1)) + 0.03 * ratio_loss
       epoch_loss += loss.item()
       loss.backward()
       optim.step()

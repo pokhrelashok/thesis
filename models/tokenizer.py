@@ -19,6 +19,7 @@ class ModelConfig():
   seq_len: int = 64
   batch_size:int = 32
   boundry_prob = 0.5
+  target_token_length: int = 5
 
 
 
@@ -147,27 +148,42 @@ class HChunking(nn.Module):
       config=config
     )
 
-  def forward(self, x, debug=False) -> tuple[torch.Tensor, torch.Tensor]:
+  def forward(self, x, debug=False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     enc_out = self.encoder(x)
     B, T, C = enc_out.shape
     p = self.router(enc_out)
     b = p > self.config.boundry_prob
 
     if debug:
-      print(p[0])
+      print(p[0].shape)
 
     # downsample to B, M, C for the batch
-    downsampled_x, _ = pack_and_pad(enc_out, b)
-
-    # return new_x, x, new_boundry
+    downsampled_x, new_mask, new_probs= pack_and_pad(enc_out, p, self.config.boundry_prob)
     main_out = self.main_layer(downsampled_x)
 
-    # TODO: Smooth using EMA
-    smoothed = main_out
+    # Smooth using EMA
+    last = main_out[:, 0, :]
+    smoothed = [last]
+
+    for j in range(1, main_out.shape[1]):
+        p_j = new_probs[:, j].unsqueeze(-1)
+        last = p_j * main_out[:, j, :] + (1.0 - p_j) * last
+        smoothed.append(last)
+
+    smoothed = torch.stack(smoothed, dim=1)
 
     # upsample back to B, T, C
+    conf = torch.where(p >= 0.5, p, 1-p)
+    ste_weight = conf + torch.detach(1.0 - conf)
     chunk_idx = torch.cumsum(b.long(), dim=1) - 1
     idx = chunk_idx.unsqueeze(-1).expand(-1, -1, C)
-    upsampled_x = torch.gather(smoothed, dim=1, index=idx)
+    upsampled_x = torch.gather(smoothed, dim=1, index=idx) * ste_weight.unsqueeze(-1)
+
+
+    # ratio loss
+    F = torch.mean(b.float())
+    G = torch.mean(p)
+    N = self.config.target_token_length
+    ratio_loss = (N / (N - 1.0)) * ((N - 1.0) * F * G + (1.0 - F) * (1.0 - G))
     
-    return self.decoder(upsampled_x + self.proj(enc_out)), b
+    return self.decoder(upsampled_x + self.proj(enc_out)), ratio_loss, b
