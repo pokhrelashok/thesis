@@ -16,10 +16,10 @@ class ModelConfig():
   dropout: float = 0.1
   device: torch.device = torch.device("mps")
   dtype: torch.dtype = torch.float32
-  seq_len: int = 64
+  seq_len: int = 256
   batch_size:int = 32
   boundry_prob = 0.5
-  target_token_length: int = 5
+  target_token_length: int = 6
 
 
 
