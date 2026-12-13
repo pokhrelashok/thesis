@@ -8,7 +8,7 @@ class NepaliDataset(Dataset):
   def __init__(self, config:ModelConfig) -> None:
     super().__init__()
     self.config = config
-    with open("./dataset/nepali.txt", "r", encoding="utf-8") as f:
+    with open("./dataset/neplai.txt", "r", encoding="utf-8") as f:
       text = f.read()
       self.data = torch.tensor(list(text.encode("utf-8")))
 
@@ -22,21 +22,20 @@ class NepaliDataset(Dataset):
 def generate(model: HChunking, config: ModelConfig):
   with torch.no_grad():
     model.eval()
-    generated = torch.tensor(list("नेपाल".encode("utf-8")))
+    generated = torch.tensor(list("From".encode("utf-8")))
     generated = generated.unsqueeze(0).to(config.device)
     while generated.shape[-1] < config.seq_len:
-      predictions, _, boundries = model(generated, debug=False)
+      predictions, _, boundries = model(generated)
       best = torch.argmax(predictions[:, -1, :], dim=-1)
       generated = torch.concat((generated, best.unsqueeze(0)), dim=-1)
     boundries = boundries[0].tolist() #type: ignore
     boundries.append(False)
     print_with_boundries(generated[0].tolist(), boundries)
 
-def log_and_print(text: str, log_file: str = "generation_log.txt"):
-    """Prints text to stdout and appends it to a log file."""
+def log_and_print(text: str, log_file: str = "generation_log_np_re.txt"):
     print(text)
     with open(log_file, "a", encoding="utf-8") as f:
-      f.write(text + "\n")
+      f.write(text + "\n\n")
 
 def print_with_boundries(byte:list, boundries: list):
     new_bytes=[]
@@ -51,13 +50,13 @@ def main():
   config = ModelConfig()
   train_ds = NepaliDataset(config)
   train_dl = DataLoader(dataset=train_ds, batch_size=config.batch_size, shuffle=True)
-  model = HChunking(config)
+  model = HChunking(config, is_recursive=True)
 
   model = model.to(config.device)
   epochs = 500
   optim = torch.optim.AdamW(
     model.parameters(),
-    lr = 1e-4,
+    lr = 3e-4,
     betas=(0.9, 0.999),
     eps=1e-8,
     weight_decay=0.01,

@@ -24,9 +24,9 @@ class ModelConfig():
 
 
 class ByteEncoder(nn.Module):
-  def __init__(self, config:ModelConfig) -> None:
+  def __init__(self, config:ModelConfig, has_embedding = True) -> None:
     super().__init__()
-    self.embedding = nn.Embedding(config.vocab_size, config.embed_dim, device=config.device, dtype=config.dtype)
+    self.embedding = nn.Embedding(config.vocab_size, config.embed_dim, device=config.device, dtype=config.dtype) if has_embedding else None
     layer = nn.TransformerEncoderLayer(
       d_model=config.hidden_dim,
       nhead= config.n_heads,
@@ -47,13 +47,13 @@ class ByteEncoder(nn.Module):
 
   def forward(self, x):
     # TODO: Add positional embedding
-    x = self.embedding(x)
+    x = self.embedding(x) if self.embedding is not None else x
     seq_len = x.shape[1]
     mask = self.get_buffer('causal_mask')[:seq_len, :seq_len]
     return self.layers(x, mask=mask, is_causal = True)
 
 class ByteDecoder(nn.Module):
-  def __init__(self, config:ModelConfig) -> None:
+  def __init__(self, config:ModelConfig, has_lm_head = True) -> None:
     super().__init__()
     layer = nn.TransformerEncoderLayer(
       d_model=config.hidden_dim,
@@ -73,14 +73,14 @@ class ByteDecoder(nn.Module):
       num_layers=2,
     )
 
-    self.lm_head = nn.Linear(config.hidden_dim, config.vocab_size, device=config.device, dtype=config.dtype)
+    self.lm_head = nn.Linear(config.hidden_dim, config.vocab_size, device=config.device, dtype=config.dtype) if has_lm_head else None
 
 
   def forward(self, x):
     seq_len = x.shape[1]
     mask = self.get_buffer('causal_mask')[:seq_len, :seq_len]
     x = self.layers(x, mask=mask, is_causal = True)
-    return self.lm_head(x)
+    return self.lm_head(x) if self.lm_head is not None else x
 
 class RoutingModule(nn.Module):
   def __init__(self, config: ModelConfig) -> None:
@@ -119,7 +119,7 @@ class MainLayer(nn.Module):
 
     self.register_buffer(
       "causal_mask",
-      nn.Transformer.generate_square_subsequent_mask(config.seq_len // 4),
+      nn.Transformer.generate_square_subsequent_mask(config.seq_len),
     ) 
 
     self.layers = nn.TransformerEncoder(
@@ -127,40 +127,52 @@ class MainLayer(nn.Module):
       num_layers=config.n_layers,
     )
 
-  def forward(self, x):
+  def forward(self, x, valid):
     seq_len = x.size(1)
     mask = self.get_buffer('causal_mask')[:seq_len, :seq_len]
-    return self.layers(x, mask=mask, is_causal=True)
+    return self.layers(x, mask=mask, is_causal=True), 0.0, None
 
 class HChunking(nn.Module):
-  def __init__(self, config: ModelConfig):
+  def __init__(self, config: ModelConfig, is_recursive=False):
     super().__init__()
     self.config = config
+    self.is_recursive = is_recursive
     self.encoder = ByteEncoder(
-      config=config
+      config=config,
+      has_embedding = True if is_recursive else False
     )
+
     self.router = RoutingModule(config=config)
-    self.main_layer = MainLayer(
-      config=config
-    )
+    
+    if not is_recursive:
+      self.main_layer = MainLayer(
+        config=config,
+      ) 
+    else:
+      self.main_layer = HChunking(config=config, is_recursive=False)
+
     self.proj = nn.Linear(config.embed_dim, config.hidden_dim)
     self.decoder = ByteDecoder(
-      config=config
+      config=config,
+      has_lm_head = True if is_recursive else False
     )
 
-  def forward(self, x, debug=False) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+  def forward(self, x, valid_chunks = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     enc_out = self.encoder(x)
     B, T, C = enc_out.shape
-    p = self.router(enc_out)
-    b = p > self.config.boundry_prob
+    
+    if valid_chunks is None:
+      valid_chunks = torch.ones((B, T), device=x.device, dtype=torch.bool)
+    
 
-    if debug:
-      print(p[0].shape)
+    p = self.router(enc_out) * valid_chunks
+    b = (p > self.config.boundry_prob) * valid_chunks
 
     # downsample to B, M, C for the batch
-    downsampled_x, new_mask, new_probs= pack_and_pad(enc_out, p, self.config.boundry_prob)
-    main_out = self.main_layer(downsampled_x)
-
+    downsampled_x, current_valid, new_probs= pack_and_pad(enc_out, p, self.config.boundry_prob)
+    main_out, inner_ratio_loss, _ = self.main_layer(downsampled_x, current_valid)
+    
+    
     # Smooth using EMA
     last = main_out[:, 0, :]
     smoothed = [last]
@@ -181,9 +193,9 @@ class HChunking(nn.Module):
 
 
     # ratio loss
-    F = torch.mean(b.float())
-    G = torch.mean(p)
+    F = torch.mean(b[valid_chunks].float())
+    G = torch.mean(p[valid_chunks])
     N = self.config.target_token_length
-    ratio_loss = (N / (N - 1.0)) * ((N - 1.0) * F * G + (1.0 - F) * (1.0 - G))
+    ratio_loss = (N / (N - 1.0)) * ((N - 1.0) * F * G + (1.0 - F) * (1.0 - G)) + inner_ratio_loss
     
     return self.decoder(upsampled_x + self.proj(enc_out)), ratio_loss, b
