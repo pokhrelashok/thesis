@@ -1,5 +1,3 @@
-from typing import Any
-
 import torch.nn as nn
 import torch
 import torch.nn.functional as F
@@ -9,8 +7,8 @@ from utils import pack_and_pad
 @dataclass
 class ModelConfig():
   vocab_size: int = 256
-  embed_dim: int = 256
-  hidden_dim: int = 256
+  embed_dim: int = 128
+  hidden_dim: int = 128
   n_layers: int = 4
   n_heads: int = 8
   dropout: float = 0.1
@@ -19,7 +17,7 @@ class ModelConfig():
   seq_len: int = 256
   batch_size:int = 32
   boundry_prob = 0.5
-  target_token_length: int = 6
+  target_token_length: int = 8
 
 class RMSNorm(nn.Module):
   def __init__(self, dim: int, eps:float = 1e-5) -> None:
@@ -32,63 +30,65 @@ class RMSNorm(nn.Module):
     return out * self.weight
 
 
+def rotary(x, base=10000.0):
+  # x: B, H, T, D -> rotate pairs of dims by position dependent angle
+  T, D = x.shape[-2], x.shape[-1]
+  inv = 1.0 / (base ** (torch.arange(0, D, 2, device=x.device).float() / D))
+  freqs = torch.outer(torch.arange(T, device=x.device).float(), inv)
+  cos, sin = freqs.cos().to(x.dtype), freqs.sin().to(x.dtype)
+  x1, x2 = x[..., 0::2], x[..., 1::2]
+  return torch.stack((x1 * cos - x2 * sin, x1 * sin + x2 * cos), dim=-1).flatten(-2)
+
+class RoPELayer(nn.Module):
+  def __init__(self, config: ModelConfig) -> None:
+    super().__init__()
+    self.n_heads = config.n_heads
+    self.dropout = config.dropout
+    self.norm1 = nn.LayerNorm(config.hidden_dim)
+    self.qkv = nn.Linear(config.hidden_dim, 3 * config.hidden_dim)
+    self.out = nn.Linear(config.hidden_dim, config.hidden_dim)
+    self.norm2 = nn.LayerNorm(config.hidden_dim)
+    self.ff = nn.Sequential(nn.Linear(config.hidden_dim, 4 * config.hidden_dim), nn.GELU(), nn.Linear(4 * config.hidden_dim, config.hidden_dim))
+    self.drop = nn.Dropout(config.dropout)
+
+  def forward(self, x):
+    B, T, C = x.shape
+    q, k, v = self.qkv(self.norm1(x)).view(B, T, 3, self.n_heads, C // self.n_heads).permute(2, 0, 3, 1, 4)
+    q, k = rotary(q), rotary(k)
+    a = F.scaled_dot_product_attention(q, k, v, is_causal=True, dropout_p=self.dropout if self.training else 0.0)
+    x = x + self.drop(self.out(a.transpose(1, 2).reshape(B, T, C)))
+    return x + self.drop(self.ff(self.norm2(x)))
+
+class RoPEEncoder(nn.Module):
+  def __init__(self, config: ModelConfig, num_layers: int) -> None:
+    super().__init__()
+    self.layers = nn.ModuleList([RoPELayer(config) for _ in range(num_layers)])
+
+  def forward(self, x):
+    for layer in self.layers:
+      x = layer(x)
+    return x
+
 class ByteEncoder(nn.Module):
   def __init__(self, config:ModelConfig, has_embedding = True) -> None:
     super().__init__()
     self.embedding = nn.Embedding(config.vocab_size, config.embed_dim, device=config.device, dtype=config.dtype) if has_embedding else None
-    layer = nn.TransformerEncoderLayer(
-      d_model=config.hidden_dim,
-      nhead= config.n_heads,
-      batch_first=True, 
-      dropout= config.dropout,
-      dim_feedforward=4*config.hidden_dim,
-      device=config.device,
-      dtype= config.dtype,
-    )
-    self.register_buffer(
-      "causal_mask",
-      nn.Transformer.generate_square_subsequent_mask(config.seq_len),
-    ) 
-    self.layers = nn.TransformerEncoder(
-      layer,
-      num_layers=2,
-    )
+    self.layers = RoPEEncoder(config, num_layers=2)
 
   def forward(self, x):
-    # TODO: Add positional embedding
     x = self.embedding(x) if self.embedding is not None else x
-    seq_len = x.shape[1]
-    mask = self.get_buffer('causal_mask')[:seq_len, :seq_len]
-    return self.layers(x, mask=mask, is_causal = True)
+    return self.layers(x)
 
 class ByteDecoder(nn.Module):
   def __init__(self, config:ModelConfig, has_lm_head = True) -> None:
     super().__init__()
-    layer = nn.TransformerEncoderLayer(
-      d_model=config.hidden_dim,
-      nhead= config.n_heads,
-      batch_first=True, 
-      dropout= config.dropout,
-      dim_feedforward=4*config.hidden_dim,
-      device=config.device,
-      dtype= config.dtype,
-    )
-    self.register_buffer(
-      "causal_mask",
-      nn.Transformer.generate_square_subsequent_mask(config.seq_len),
-    ) 
-    self.layers = nn.TransformerEncoder(
-      layer,
-      num_layers=2,
-    )
+    self.layers = RoPEEncoder(config, num_layers=2)
 
     self.lm_head = nn.Linear(config.hidden_dim, config.vocab_size, device=config.device, dtype=config.dtype) if has_lm_head else None
 
 
   def forward(self, x):
-    seq_len = x.shape[1]
-    mask = self.get_buffer('causal_mask')[:seq_len, :seq_len]
-    x = self.layers(x, mask=mask, is_causal = True)
+    x = self.layers(x)
     return self.lm_head(x) if self.lm_head is not None else x
 
 class RoutingModule(nn.Module):
@@ -116,39 +116,21 @@ class MainLayer(nn.Module):
   def __init__(self, config: ModelConfig) -> None:
     super().__init__()
     
-    layer = nn.TransformerEncoderLayer(
-      d_model=config.hidden_dim,
-      nhead= config.n_heads,
-      batch_first=True, 
-      dropout= config.dropout,
-      dim_feedforward=4*config.hidden_dim,
-      device=config.device,
-      dtype= config.dtype,
-    )
 
-    self.register_buffer(
-      "causal_mask",
-      nn.Transformer.generate_square_subsequent_mask(config.seq_len),
-    ) 
 
-    self.layers = nn.TransformerEncoder(
-      layer,
-      num_layers=config.n_layers,
-    )
+    self.layers = RoPEEncoder(config, num_layers=config.n_layers)
 
   def forward(self, x, valid):
-    seq_len = x.size(1)
-    mask = self.get_buffer('causal_mask')[:seq_len, :seq_len]
-    return self.layers(x, mask=mask, is_causal=True), 0.0, None
+    return self.layers(x), 0.0, None
 
 class HChunking(nn.Module):
-  def __init__(self, config: ModelConfig, is_recursive=False):
+  def __init__(self, config: ModelConfig, is_recursive=False, has_io=True):
     super().__init__()
     self.config = config
     self.is_recursive = is_recursive
     self.encoder = ByteEncoder(
       config=config,
-      has_embedding = True if is_recursive else False
+      has_embedding=has_io
     )
     self.rms_e = RMSNorm(dim=config.embed_dim)
     self.router = RoutingModule(config=config)
@@ -158,14 +140,14 @@ class HChunking(nn.Module):
         config=config,
       ) 
     else:
-      self.main_layer = HChunking(config=config, is_recursive=False)
+      self.main_layer = HChunking(config=config, is_recursive=False, has_io=False)
     self.rms_m = RMSNorm(dim=config.hidden_dim)
     self.proj = nn.Linear(config.embed_dim, config.hidden_dim)
     self.decoder = ByteDecoder(
       config=config,
-      has_lm_head = True if is_recursive else False
+      has_lm_head=has_io
     )
-    self.rms_d = RMSNorm(dim=config.embed_dim) if is_recursive else None
+    self.rms_d = RMSNorm(dim=config.embed_dim) if not has_io else None
 
   def forward(self, x, valid_chunks = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     enc_out = self.rms_e(self.encoder(x))

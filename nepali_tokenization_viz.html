@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nepali Tokenization: GPT-2 BPE vs HChunking (500 epochs)</title>
+  <style>
+    :root { --bg: #ffffff; --text: #111827; --muted: #6b7280; --border: #e5e7eb; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 40px 24px; background: #f8fafc; color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif;
+      display: flex; justify-content: center;
+    }
+    .canvas {
+      width: 100%; max-width: 1140px; background: var(--bg);
+      border: 1px solid var(--border); border-radius: 16px;
+      padding: 40px 44px; box-shadow: 0 8px 30px rgba(15, 23, 42, 0.05);
+    }
+    .header { text-align: center; margin-bottom: 30px; }
+    .header h1 { margin: 0 0 10px; font-size: 22px; font-weight: 600; }
+    .sentence-box {
+      display: inline-block; padding: 10px 20px; background: #f9fafb;
+      border: 1px solid var(--border); border-radius: 10px; font-size: 20px; font-weight: 500;
+    }
+    .meta { margin-top: 8px; font-size: 13px; color: var(--muted); }
+    .section { margin-top: 30px; }
+    .section-title { text-align: center; font-size: 16px; font-weight: 500; color: #374151; margin-bottom: 18px; }
+    .badge {
+      display: inline-block; margin-left: 8px; padding: 2px 10px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; vertical-align: middle;
+    }
+    .badge-bpe { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+    .badge-hc { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+
+    .tok-groups { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px 12px; }
+    .char-group { display: inline-flex; flex-direction: column; align-items: center; gap: 5px; }
+    .char-label {
+      font-size: 16px; font-weight: 600; color: #1f2937; padding: 0 8px 3px;
+      border-bottom: 1.5px solid #d1d5db; width: 100%; text-align: center;
+    }
+    .char-boxes { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+    .byte-tok {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 5px 8px; border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px; font-weight: 600; border: 1.5px solid #ef6c6c;
+      background: #fef2f2; color: #991b1b; white-space: nowrap;
+    }
+    .byte-tok.hc-chunk {
+      border-color: #34a867;
+      background: #eefbf3;
+      color: #065f46;
+    }
+    .byte-tok.valid-char {
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans Devanagari", sans-serif;
+      font-size: 15px; font-weight: 500; padding: 3px 10px;
+      background: #eef6ff; border-color: #4b94e6; color: #111827;
+    }
+
+    .divider { height: 1px; background: #f1f5f9; margin: 34px 0 8px; }
+    .legend {
+      margin-top: 26px; display: flex; justify-content: center; gap: 22px;
+      flex-wrap: wrap; font-size: 12.5px; color: var(--muted);
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid; }
+  </style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="header">
+      <h1>Nepali Tokenization: GPT-2 BPE vs HChunking (500 epochs, non-recursive)</h1>
+      <div class="sentence-box">हातकै मोबाइलबाट लाइन्सेन्स नवीकरण हुन्छ।</div>
+      <div class="meta">40 characters · 112 UTF-8 bytes · Held-out Sample 4 from <code>nepali.txt</code></div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">
+        GPT-2 BPE (Static Byte-Pair Vocabulary)
+        <span class="badge badge-bpe">68 tokens · 1.65 B/token</span>
+      </div>
+      <div class="tok-groups" id="bpe-groups"></div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="section">
+      <div class="section-title">
+        Dynamic Chunking — HChunking (Context-aware, 500 epochs)
+        <span class="badge badge-hc">18 chunks · 6.22 B/chunk · 3.78× fewer tokens</span>
+      </div>
+      <div class="tok-groups" id="hc-groups"></div>
+    </div>
+
+    <div class="legend">
+      <div class="legend-item">
+        <span class="swatch" style="background:#fef2f2;border-color:#ef6c6c;"></span>
+        GPT-2 BPE byte-fragment token (hex shown; merged Nepali text above)
+      </div>
+      <div class="legend-item">
+        <span class="swatch" style="background:#eef6ff;border-color:#4b94e6;"></span>
+        Valid single-character UTF-8 token
+      </div>
+      <div class="legend-item">
+        <span class="swatch" style="background:#eefbf3;border-color:#34a867;"></span>
+        HChunking learned byte chunk (hex shown; merged Nepali word above)
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const bpeGroups = [{"label": "\u0939", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B9", "valid": false}]}, {"label": "\u093e", "tokens": [{"text": "\u093e", "valid": true}]}, {"label": "\u0924", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "A4", "valid": false}]}, {"label": "\u0915", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "95", "valid": false}]}, {"label": "\u0948", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "88", "valid": false}]}, {"label": "\u2423 \u092e", "tokens": [{"text": "20 E0 A4", "valid": false}, {"text": "AE", "valid": false}]}, {"label": "\u094b", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "8B", "valid": false}]}, {"label": "\u092c", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "AC", "valid": false}]}, {"label": "\u093e", "tokens": [{"text": "\u093e", "valid": true}]}, {"label": "\u0907", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "87", "valid": false}]}, {"label": "\u0932", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B2", "valid": false}]}, {"label": "\u092c", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "AC", "valid": false}]}, {"label": "\u093e", "tokens": [{"text": "\u093e", "valid": true}]}, {"label": "\u091f", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "9F", "valid": false}]}, {"label": "\u2423 \u0932", "tokens": [{"text": "20 E0 A4", "valid": false}, {"text": "B2", "valid": false}]}, {"label": "\u093e", "tokens": [{"text": "\u093e", "valid": true}]}, {"label": "\u0907", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "87", "valid": false}]}, {"label": "\u0928", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "A8", "valid": false}]}, {"label": "\u094d", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "8D", "valid": false}]}, {"label": "\u0938", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B8", "valid": false}]}, {"label": "\u0947", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "87", "valid": false}]}, {"label": "\u0928", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "A8", "valid": false}]}, {"label": "\u094d", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "8D", "valid": false}]}, {"label": "\u0938", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B8", "valid": false}]}, {"label": "\u2423 \u0928", "tokens": [{"text": "20 E0 A4", "valid": false}, {"text": "A8", "valid": false}]}, {"label": "\u0935", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B5", "valid": false}]}, {"label": "\u0940", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "80", "valid": false}]}, {"label": "\u0915", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "95", "valid": false}]}, {"label": "\u0930", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B0", "valid": false}]}, {"label": "\u0923", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "A3", "valid": false}]}, {"label": "\u2423 \u0939", "tokens": [{"text": "20 E0 A4", "valid": false}, {"text": "B9", "valid": false}]}, {"label": "\u0941", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "81", "valid": false}]}, {"label": "\u0928", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "A8", "valid": false}]}, {"label": "\u094d", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "8D", "valid": false}]}, {"label": "\u091b", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "9B", "valid": false}]}, {"label": "\u0964", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "A4", "valid": false}]}];
+    const hcGroups = [{"label": "\u0939\u093e\u0924\u0915\u0948\u2423 ", "tokens": [{"text": "E0 A4 B9 E0 A4", "valid": false}, {"text": "BE E0 A4 A4 E0 A4 95 E0 A5", "valid": false}, {"text": "88 20", "valid": false}]}, {"label": "\u092e\u094b\u092c\u093e\u0907\u0932\u092c\u093e\u091f\u2423 ", "tokens": [{"text": "E0 A4 AE E0 A5", "valid": false}, {"text": "8B E0 A4 AC E0 A4", "valid": false}, {"text": "BE E0 A4 87 E0 A4 B2 E0 A4 AC E0 A4", "valid": false}, {"text": "BE E0 A4", "valid": false}, {"text": "9F 20", "valid": false}]}, {"label": "\u0932\u093e\u0907\u0928\u094d\u0938\u0947\u0928\u094d\u0938\u2423 ", "tokens": [{"text": "E0 A4 B2 E0 A4", "valid": false}, {"text": "BE E0 A4 87 E0 A4 A8 E0 A5", "valid": false}, {"text": "8D E0 A4 B8 E0 A5", "valid": false}, {"text": "87 E0 A4 A8 E0 A5 8D E0 A4 B8 20", "valid": false}]}, {"label": "\u0928\u0935\u0940\u0915\u0930\u0923\u2423 ", "tokens": [{"text": "E0 A4 A8 E0 A4 B5 E0 A5", "valid": false}, {"text": "80 E0 A4 95 E0 A4", "valid": false}, {"text": "B0 E0 A4 A3 20", "valid": false}]}, {"label": "\u0939\u0941\u0928\u094d\u091b\u0964", "tokens": [{"text": "E0 A4 B9 E0 A5", "valid": false}, {"text": "81 E0 A4 A8 E0 A5 8D E0 A4 9B E0 A5", "valid": false}, {"text": "A4", "valid": false}]}];
+
+    function renderGroups(containerId, groups, isHc) {
+      const container = document.getElementById(containerId);
+      groups.forEach((g) => {
+        const group = document.createElement("div");
+        group.className = "char-group";
+        const label = document.createElement("div");
+        label.className = "char-label";
+        label.textContent = g.label;
+        const boxes = document.createElement("div");
+        boxes.className = "char-boxes";
+        g.tokens.forEach((t) => {
+          const span = document.createElement("span");
+          span.className = "byte-tok" + (t.valid ? " valid-char" : (isHc ? " hc-chunk" : ""));
+          span.textContent = t.text;
+          boxes.appendChild(span);
+        });
+        group.appendChild(label);
+        group.appendChild(boxes);
+        container.appendChild(group);
+      });
+    }
+
+    renderGroups("bpe-groups", bpeGroups, false);
+    renderGroups("hc-groups", hcGroups, true);
+  </script>
+</body>
+</html>

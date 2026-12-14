@@ -19,15 +19,21 @@ class NepaliDataset(Dataset):
     return self.data[index*self.config.seq_len:(index+1)*self.config.seq_len], self.data[(index*self.config.seq_len)+1:(index+1)*self.config.seq_len+1]
 
 
-def generate(model: HChunking, config: ModelConfig):
+def generate(model: HChunking, config: ModelConfig, temperature=1.0):
   with torch.no_grad():
     model.eval()
     generated = torch.tensor(list("From".encode("utf-8")))
     generated = generated.unsqueeze(0).to(config.device)
     while generated.shape[-1] < config.seq_len:
       predictions, _, boundries = model(generated)
-      best = torch.argmax(predictions[:, -1, :], dim=-1)
-      generated = torch.concat((generated, best.unsqueeze(0)), dim=-1)
+      logits = predictions[:, -1, :]/temperature
+      top_k_vals, top_k_indices = torch.topk(logits, 24, dim=-1)
+      filtered_logits = torch.full_like(logits, float("-inf"))
+      filtered_logits.scatter_(dim=-1, index=top_k_indices, src=top_k_vals)
+      probs = torch.nn.functional.softmax(filtered_logits, dim=-1)
+      next_token = torch.multinomial(probs, num_samples=1)
+      # best = torch.argmax(predictions[:, -1, :], dim=-1)
+      generated = torch.concat((generated, next_token), dim=-1)
     boundries = boundries[0].tolist() #type: ignore
     boundries.append(False)
     print_with_boundries(generated[0].tolist(), boundries)
