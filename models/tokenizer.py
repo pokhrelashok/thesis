@@ -21,6 +21,15 @@ class ModelConfig():
   boundry_prob = 0.5
   target_token_length: int = 6
 
+class RMSNorm(nn.Module):
+  def __init__(self, dim: int, eps:float = 1e-5) -> None:
+    super().__init__()
+    self.weight = nn.Parameter(torch.ones(dim))
+    self.eps = eps
+
+  def forward(self, x):
+    out =  x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + self.eps)
+    return out * self.weight
 
 
 class ByteEncoder(nn.Module):
@@ -141,7 +150,7 @@ class HChunking(nn.Module):
       config=config,
       has_embedding = True if is_recursive else False
     )
-
+    self.rms_e = RMSNorm(dim=config.embed_dim)
     self.router = RoutingModule(config=config)
     
     if not is_recursive:
@@ -150,15 +159,16 @@ class HChunking(nn.Module):
       ) 
     else:
       self.main_layer = HChunking(config=config, is_recursive=False)
-
+    self.rms_m = RMSNorm(dim=config.hidden_dim)
     self.proj = nn.Linear(config.embed_dim, config.hidden_dim)
     self.decoder = ByteDecoder(
       config=config,
       has_lm_head = True if is_recursive else False
     )
+    self.rms_d = RMSNorm(dim=config.embed_dim) if is_recursive else None
 
   def forward(self, x, valid_chunks = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    enc_out = self.encoder(x)
+    enc_out = self.rms_e(self.encoder(x))
     B, T, C = enc_out.shape
     
     if valid_chunks is None:
@@ -171,7 +181,7 @@ class HChunking(nn.Module):
     # downsample to B, M, C for the batch
     downsampled_x, current_valid, new_probs= pack_and_pad(enc_out, p, self.config.boundry_prob)
     main_out, inner_ratio_loss, _ = self.main_layer(downsampled_x, current_valid)
-    
+    main_out = self.rms_m(main_out)
     
     # Smooth using EMA
     last = main_out[:, 0, :]
@@ -198,4 +208,8 @@ class HChunking(nn.Module):
     N = self.config.target_token_length
     ratio_loss = (N / (N - 1.0)) * ((N - 1.0) * F * G + (1.0 - F) * (1.0 - G)) + inner_ratio_loss
     
-    return self.decoder(upsampled_x + self.proj(enc_out)), ratio_loss, b
+    decoded = self.decoder(upsampled_x + self.proj(enc_out))
+    if self.rms_d is not None:
+      decoded = self.rms_d(decoded)
+
+    return decoded, ratio_loss, b

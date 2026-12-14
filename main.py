@@ -8,7 +8,7 @@ class NepaliDataset(Dataset):
   def __init__(self, config:ModelConfig) -> None:
     super().__init__()
     self.config = config
-    with open("./dataset/neplai.txt", "r", encoding="utf-8") as f:
+    with open("./dataset/nepali.txt", "r", encoding="utf-8") as f:
       text = f.read()
       self.data = torch.tensor(list(text.encode("utf-8")))
 
