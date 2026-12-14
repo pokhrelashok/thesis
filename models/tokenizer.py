@@ -44,10 +44,10 @@ class RoPELayer(nn.Module):
     super().__init__()
     self.n_heads = config.n_heads
     self.dropout = config.dropout
-    self.norm1 = nn.LayerNorm(config.hidden_dim)
+    self.norm1 = RMSNorm(config.hidden_dim)
     self.qkv = nn.Linear(config.hidden_dim, 3 * config.hidden_dim)
     self.out = nn.Linear(config.hidden_dim, config.hidden_dim)
-    self.norm2 = nn.LayerNorm(config.hidden_dim)
+    self.norm2 = RMSNorm(config.hidden_dim)
     self.ff = nn.Sequential(nn.Linear(config.hidden_dim, 4 * config.hidden_dim), nn.GELU(), nn.Linear(4 * config.hidden_dim, config.hidden_dim))
     self.drop = nn.Dropout(config.dropout)
 
@@ -84,12 +84,13 @@ class ByteDecoder(nn.Module):
     super().__init__()
     self.layers = RoPEEncoder(config, num_layers=2)
 
+    self.norm = RMSNorm(config.hidden_dim) if has_lm_head else None
     self.lm_head = nn.Linear(config.hidden_dim, config.vocab_size, device=config.device, dtype=config.dtype) if has_lm_head else None
 
 
   def forward(self, x):
     x = self.layers(x)
-    return self.lm_head(x) if self.lm_head is not None else x
+    return self.lm_head(self.norm(x)) if self.lm_head is not None and self.norm is not None else x
 
 class RoutingModule(nn.Module):
   def __init__(self, config: ModelConfig) -> None:

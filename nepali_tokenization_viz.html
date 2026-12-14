@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nepali Tokenization: GPT-2 BPE vs HChunking (500 epochs)</title>
+  <title>Nepali Tokenization: GPT-2 BPE vs HChunking (RoPE, 500 epochs)</title>
   <style>
     :root { --bg: #ffffff; --text: #111827; --muted: #6b7280; --border: #e5e7eb; }
     * { box-sizing: border-box; }
@@ -70,9 +70,9 @@
 <body>
   <div class="canvas">
     <div class="header">
-      <h1>Nepali Tokenization: GPT-2 BPE vs HChunking (500 epochs, non-recursive)</h1>
+      <h1>Nepali Tokenization: GPT-2 BPE vs HChunking (RoPE, 500 epochs)</h1>
       <div class="sentence-box">हातकै मोबाइलबाट लाइन्सेन्स नवीकरण हुन्छ।</div>
-      <div class="meta">40 characters · 112 UTF-8 bytes · Held-out Sample 4 from <code>nepali.txt</code></div>
+      <div class="meta">40 characters · 112 UTF-8 bytes · Held-out Sample 4 from <code>nepali.txt</code> (target_token_length=16)</div>
     </div>
 
     <div class="section">
@@ -87,8 +87,8 @@
 
     <div class="section">
       <div class="section-title">
-        Dynamic Chunking — HChunking (Context-aware, 500 epochs)
-        <span class="badge badge-hc">18 chunks · 6.22 B/chunk · 3.78× fewer tokens</span>
+        Dynamic Chunking — HChunking with RoPE (500 epochs)
+        <span class="badge badge-hc">9 chunks · 12.44 B/chunk · 7.56× fewer tokens</span>
       </div>
       <div class="tok-groups" id="hc-groups"></div>
     </div>
@@ -100,18 +100,18 @@
       </div>
       <div class="legend-item">
         <span class="swatch" style="background:#eef6ff;border-color:#4b94e6;"></span>
-        Valid single-character UTF-8 token
+        Valid single-character / chunk UTF-8 token
       </div>
       <div class="legend-item">
         <span class="swatch" style="background:#eefbf3;border-color:#34a867;"></span>
-        HChunking learned byte chunk (hex shown; merged Nepali word above)
+        HChunking learned byte chunk (hex shown; merged Nepali span above)
       </div>
     </div>
   </div>
 
   <script>
     const bpeGroups = [{"label": "\u0939", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B9", "valid": false}]}, {"label": "\u093e", "tokens": [{"text": "\u093e", "valid": true}]}, {"label": "\u0924", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "A4", "valid": false}]}, {"label": "\u0915", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "95", "valid": false}]}, {"label": "\u0948", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "88", "valid": false}]}, {"label": "\u2423 \u092e", "tokens": [{"text": "20 E0 A4", "valid": false}, {"text": "AE", "valid": false}]}, {"label": "\u094b", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "8B", "valid": false}]}, {"label": "\u092c", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "AC", "valid": false}]}, {"label": "\u093e", "tokens": [{"text": "\u093e", "valid": true}]}, {"label": "\u0907", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "87", "valid": false}]}, {"label": "\u0932", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B2", "valid": false}]}, {"label": "\u092c", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "AC", "valid": false}]}, {"label": "\u093e", "tokens": [{"text": "\u093e", "valid": true}]}, {"label": "\u091f", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "9F", "valid": false}]}, {"label": "\u2423 \u0932", "tokens": [{"text": "20 E0 A4", "valid": false}, {"text": "B2", "valid": false}]}, {"label": "\u093e", "tokens": [{"text": "\u093e", "valid": true}]}, {"label": "\u0907", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "87", "valid": false}]}, {"label": "\u0928", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "A8", "valid": false}]}, {"label": "\u094d", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "8D", "valid": false}]}, {"label": "\u0938", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B8", "valid": false}]}, {"label": "\u0947", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "87", "valid": false}]}, {"label": "\u0928", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "A8", "valid": false}]}, {"label": "\u094d", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "8D", "valid": false}]}, {"label": "\u0938", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B8", "valid": false}]}, {"label": "\u2423 \u0928", "tokens": [{"text": "20 E0 A4", "valid": false}, {"text": "A8", "valid": false}]}, {"label": "\u0935", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B5", "valid": false}]}, {"label": "\u0940", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "80", "valid": false}]}, {"label": "\u0915", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "95", "valid": false}]}, {"label": "\u0930", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "B0", "valid": false}]}, {"label": "\u0923", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "A3", "valid": false}]}, {"label": "\u2423 \u0939", "tokens": [{"text": "20 E0 A4", "valid": false}, {"text": "B9", "valid": false}]}, {"label": "\u0941", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "81", "valid": false}]}, {"label": "\u0928", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "A8", "valid": false}]}, {"label": "\u094d", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "8D", "valid": false}]}, {"label": "\u091b", "tokens": [{"text": "E0 A4", "valid": false}, {"text": "9B", "valid": false}]}, {"label": "\u0964", "tokens": [{"text": "E0 A5", "valid": false}, {"text": "A4", "valid": false}]}];
-    const hcGroups = [{"label": "\u0939\u093e\u0924\u0915\u0948\u2423 ", "tokens": [{"text": "E0 A4 B9 E0 A4", "valid": false}, {"text": "BE E0 A4 A4 E0 A4 95 E0 A5", "valid": false}, {"text": "88 20", "valid": false}]}, {"label": "\u092e\u094b\u092c\u093e\u0907\u0932\u092c\u093e\u091f\u2423 ", "tokens": [{"text": "E0 A4 AE E0 A5", "valid": false}, {"text": "8B E0 A4 AC E0 A4", "valid": false}, {"text": "BE E0 A4 87 E0 A4 B2 E0 A4 AC E0 A4", "valid": false}, {"text": "BE E0 A4", "valid": false}, {"text": "9F 20", "valid": false}]}, {"label": "\u0932\u093e\u0907\u0928\u094d\u0938\u0947\u0928\u094d\u0938\u2423 ", "tokens": [{"text": "E0 A4 B2 E0 A4", "valid": false}, {"text": "BE E0 A4 87 E0 A4 A8 E0 A5", "valid": false}, {"text": "8D E0 A4 B8 E0 A5", "valid": false}, {"text": "87 E0 A4 A8 E0 A5 8D E0 A4 B8 20", "valid": false}]}, {"label": "\u0928\u0935\u0940\u0915\u0930\u0923\u2423 ", "tokens": [{"text": "E0 A4 A8 E0 A4 B5 E0 A5", "valid": false}, {"text": "80 E0 A4 95 E0 A4", "valid": false}, {"text": "B0 E0 A4 A3 20", "valid": false}]}, {"label": "\u0939\u0941\u0928\u094d\u091b\u0964", "tokens": [{"text": "E0 A4 B9 E0 A5", "valid": false}, {"text": "81 E0 A4 A8 E0 A5 8D E0 A4 9B E0 A5", "valid": false}, {"text": "A4", "valid": false}]}];
+    const hcGroups = [{"label": "\u0939\u093e\u0924\u0915\u0948\u2423 \u092e\u094b\u092c\u093e\u0907\u0932\u092c\u093e\u091f\u2423 \u0932\u093e\u0907\u0928\u094d\u0938\u0947\u0928\u094d\u0938\u2423 \u0928\u0935\u0940\u0915\u0930\u0923\u2423 \u0939\u0941\u0928\u094d\u091b", "tokens": [{"text": "E0 A4 B9 E0 A4 BE E0 A4 A4 E0 A4 95 E0 A5 88 20 E0 A4", "valid": false}, {"text": "AE E0 A5 8B E0 A4 AC E0 A4 BE E0 A4 87 E0 A4 B2 E0 A4", "valid": false}, {"text": "AC E0 A4 BE E0 A4", "valid": false}, {"text": "9F 20 E0 A4", "valid": false}, {"text": "B2 E0 A4 BE E0 A4 87 E0 A4 A8 E0 A5 8D E0 A4 B8 E0 A5 87 E0 A4 A8 E0 A5 8D E0 A4 B8 20 E0 A4", "valid": false}, {"text": "A8 E0 A4 B5 E0 A5 80 E0 A4 95 E0 A4 B0 E0 A4", "valid": false}, {"text": "A3 20 E0 A4", "valid": false}, {"text": "B9 E0 A5 81 E0 A4 A8 E0 A5 8D E0 A4 9B", "valid": false}]}, {"label": "\u0964", "tokens": [{"text": "\u0964", "valid": true}]}];
 
     function renderGroups(containerId, groups, isHc) {
       const container = document.getElementById(containerId);
