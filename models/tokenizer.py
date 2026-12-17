@@ -115,16 +115,50 @@ class RoutingModule(nn.Module):
     return difference
 
 
+class SwiGLU(nn.Module):
+  def __init__(self, dim: int) -> None:
+    super().__init__()
+    hidden = ((int(8 * dim / 3) + 63) // 64) * 64
+    self.w_gate = nn.Linear(dim, hidden, bias=False)
+    self.w_up = nn.Linear(dim, hidden, bias=False)
+    self.w_down = nn.Linear(hidden, dim, bias=False)
+
+  def forward(self, x: torch.Tensor) -> torch.Tensor:
+    return self.w_down(F.silu(self.w_gate(x)) * self.w_up(x))
+
+
+class MainBlock(nn.Module):
+  def __init__(self, config: ModelConfig) -> None:
+    super().__init__()
+    self.n_heads = config.n_heads
+    self.dropout = config.dropout
+    self.norm1 = RMSNorm(config.hidden_dim)
+    self.qkv = nn.Linear(config.hidden_dim, 3 * config.hidden_dim, bias=False)
+    self.out = nn.Linear(config.hidden_dim, config.hidden_dim, bias=False)
+    self.norm2 = RMSNorm(config.hidden_dim)
+    self.ff = SwiGLU(config.hidden_dim)
+    self.drop = nn.Dropout(config.dropout)
+
+  def forward(self, x: torch.Tensor) -> torch.Tensor:
+    B, T, C = x.shape
+    q, k, v = self.qkv(self.norm1(x)).view(B, T, 3, self.n_heads, C // self.n_heads).permute(2, 0, 3, 1, 4)
+    q, k = rotary(q), rotary(k)
+    a = F.scaled_dot_product_attention(q, k, v, is_causal=True, dropout_p=self.dropout if self.training else 0.0)
+    x = x + self.drop(self.out(a.transpose(1, 2).reshape(B, T, C)))
+    return x + self.drop(self.ff(self.norm2(x)))
+
+
 class MainLayer(nn.Module):
   def __init__(self, config: ModelConfig) -> None:
     super().__init__()
-    
-
-
-    self.layers = RoPEEncoder(config, num_layers=config.n_layers)
+    self.layers = nn.ModuleList([MainBlock(config) for _ in range(config.n_layers)])
+    self.norm = RMSNorm(config.hidden_dim)
 
   def forward(self, x, valid, return_hierarchy: bool = False):
-    return self.layers(x), 0.0, ([] if return_hierarchy else None)
+    for layer in self.layers:
+      x = layer(x)
+    x = self.norm(x) * valid.unsqueeze(-1)
+    return x, 0.0, ([] if return_hierarchy else None)
 
 class HChunking(nn.Module):
   def __init__(self, config: ModelConfig, has_io: bool = True, stage_idx: int = 0):
