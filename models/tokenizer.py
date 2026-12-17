@@ -3,6 +3,8 @@ import torch
 import torch.nn.functional as F
 from dataclasses import dataclass, replace
 from typing import Optional
+from transformers.models.mamba2.configuration_mamba2 import Mamba2Config
+from transformers.models.mamba2.modeling_mamba2 import Mamba2Block
 from utils import pack_and_pad
 
 @dataclass
@@ -71,24 +73,45 @@ class RoPEEncoder(nn.Module):
       x = layer(x)
     return x
 
+class Mamba2Encoder(nn.Module):
+  def __init__(self, dim: int, num_layers: int, head_dim: int = 64, state_size: int = 64, expand: int = 2) -> None:
+    super().__init__()
+    assert (expand * dim) % head_dim == 0, f"expand*dim ({expand * dim}) must be divisible by head_dim ({head_dim})"
+    cfg = Mamba2Config(
+      hidden_size=dim,
+      num_heads=(expand * dim) // head_dim,
+      head_dim=head_dim,
+      state_size=state_size,
+      expand=expand,
+      conv_kernel=4,
+      n_groups=1,
+    )
+    self.layers = nn.ModuleList([Mamba2Block(cfg, layer_idx=i) for i in range(num_layers)])
+
+  def forward(self, x: torch.Tensor) -> torch.Tensor:
+    for layer in self.layers:
+      x = layer(x)
+    return x
+
+
 class ByteEncoder(nn.Module):
-  def __init__(self, config:ModelConfig, has_embedding = True) -> None:
+  def __init__(self, config: ModelConfig, has_embedding: bool = True) -> None:
     super().__init__()
     self.embedding = nn.Embedding(config.vocab_size, config.embed_dim, device=config.device, dtype=config.dtype) if has_embedding else None
-    self.layers = RoPEEncoder(config, num_layers=2)
+    self.layers = Mamba2Encoder(config.embed_dim, num_layers=2)
 
   def forward(self, x):
     x = self.embedding(x) if self.embedding is not None else x
     return self.layers(x)
 
+
 class ByteDecoder(nn.Module):
-  def __init__(self, config:ModelConfig, has_lm_head = True) -> None:
+  def __init__(self, config: ModelConfig, has_lm_head: bool = True) -> None:
     super().__init__()
-    self.layers = RoPEEncoder(config, num_layers=2)
+    self.layers = Mamba2Encoder(config.hidden_dim, num_layers=2)
 
     self.norm = RMSNorm(config.hidden_dim) if has_lm_head else None
     self.lm_head = nn.Linear(config.hidden_dim, config.vocab_size, device=config.device, dtype=config.dtype) if has_lm_head else None
-
 
   def forward(self, x):
     x = self.layers(x)
