@@ -53,10 +53,10 @@ def print_with_boundries(byte:list, boundries: list):
     log_and_print(bytes(new_bytes).decode("utf-8", errors="replace"))
 
 def main():
-  config = ModelConfig()
+  config = ModelConfig(stage_dims=(256, 512, 768), stage_target_lens=(8, 8, 8))
   train_ds = NepaliDataset(config)
   train_dl = DataLoader(dataset=train_ds, batch_size=config.batch_size, shuffle=True)
-  model = HChunking(config, is_recursive=True)
+  model = HChunking(config)
 
   model = model.to(config.device)
   epochs = 500

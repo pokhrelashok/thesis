@@ -1,7 +1,8 @@
 import torch.nn as nn
 import torch
 import torch.nn.functional as F
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Optional
 from utils import pack_and_pad
 
 @dataclass
@@ -17,7 +18,8 @@ class ModelConfig():
   seq_len: int = 256
   batch_size:int = 32
   boundry_prob = 0.5
-  target_token_length: int = 8
+  stage_dims: tuple[int, ...] = (256, )
+  stage_target_lens: tuple[int, ...] = (4,)
 
 class RMSNorm(nn.Module):
   def __init__(self, dim: int, eps:float = 1e-5) -> None:
@@ -121,49 +123,62 @@ class MainLayer(nn.Module):
 
     self.layers = RoPEEncoder(config, num_layers=config.n_layers)
 
-  def forward(self, x, valid):
-    return self.layers(x), 0.0, None
+  def forward(self, x, valid, return_hierarchy: bool = False):
+    return self.layers(x), 0.0, ([] if return_hierarchy else None)
 
 class HChunking(nn.Module):
-  def __init__(self, config: ModelConfig, is_recursive=False, has_io=True):
+  def __init__(self, config: ModelConfig, has_io: bool = True, stage_idx: int = 0):
     super().__init__()
-    self.config = config
-    self.is_recursive = is_recursive
+    assert len(config.stage_dims) >= 1, "stage_dims must have at least 1 level"
+    assert len(config.stage_dims) == len(config.stage_target_lens), (
+      f"stage_dims ({len(config.stage_dims)}) and stage_target_lens ({len(config.stage_target_lens)}) must match"
+    )
+    d_stage = config.stage_dims[stage_idx]
+    self.target_len = config.stage_target_lens[stage_idx]
+    stage_cfg = replace(config, embed_dim=d_stage, hidden_dim=d_stage)
+
+    self.config = stage_cfg
+    self.stage_idx = stage_idx
     self.encoder = ByteEncoder(
-      config=config,
+      config=stage_cfg,
       has_embedding=has_io
     )
-    self.rms_e = RMSNorm(dim=config.embed_dim)
-    self.router = RoutingModule(config=config)
-    
-    if not is_recursive:
-      self.main_layer = MainLayer(
-        config=config,
-      ) 
+    self.rms_e = RMSNorm(dim=stage_cfg.embed_dim)
+    self.router = RoutingModule(config=stage_cfg)
+
+    if stage_idx + 1 < len(config.stage_dims):
+      d_next = config.stage_dims[stage_idx + 1]
+      self.up_proj = nn.Linear(d_stage, d_next) if d_next != d_stage else None
+      self.down_proj = nn.Linear(d_next, d_stage) if d_next != d_stage else None
+      self.main_layer = HChunking(config, has_io=False, stage_idx=stage_idx + 1)
     else:
-      self.main_layer = HChunking(config=config, is_recursive=False, has_io=False)
-    self.rms_m = RMSNorm(dim=config.hidden_dim)
-    self.proj = nn.Linear(config.embed_dim, config.hidden_dim)
+      self.up_proj = None
+      self.down_proj = None
+      self.main_layer = MainLayer(config=stage_cfg)
+    self.rms_m = RMSNorm(dim=stage_cfg.hidden_dim)
+    self.proj = nn.Linear(stage_cfg.embed_dim, stage_cfg.hidden_dim)
     self.decoder = ByteDecoder(
-      config=config,
+      config=stage_cfg,
       has_lm_head=has_io
     )
-    self.rms_d = RMSNorm(dim=config.embed_dim) if not has_io else None
+    self.rms_d = RMSNorm(dim=stage_cfg.embed_dim) if not has_io else None
 
-  def forward(self, x, valid_chunks = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+  def forward(self, x, valid_chunks = None, return_hierarchy: bool = False):
     enc_out = self.rms_e(self.encoder(x))
     B, T, C = enc_out.shape
-    
+
     if valid_chunks is None:
       valid_chunks = torch.ones((B, T), device=x.device, dtype=torch.bool)
-    
 
     p = self.router(enc_out) * valid_chunks
     b = (p > self.config.boundry_prob) * valid_chunks
 
     # downsample to B, M, C for the batch
-    downsampled_x, current_valid, new_probs= pack_and_pad(enc_out, p, self.config.boundry_prob)
-    main_out, inner_ratio_loss, _ = self.main_layer(downsampled_x, current_valid)
+    downsampled_x, current_valid, new_probs = pack_and_pad(enc_out, p, self.config.boundry_prob)
+    main_in = self.up_proj(downsampled_x) if self.up_proj is not None else downsampled_x
+    main_out, inner_ratio_loss, inner_b = self.main_layer(main_in, current_valid, return_hierarchy=return_hierarchy)
+    if self.down_proj is not None:
+      main_out = self.down_proj(main_out)
     main_out = self.rms_m(main_out)
     
     # Smooth using EMA
@@ -188,11 +203,11 @@ class HChunking(nn.Module):
     # ratio loss
     F = torch.mean(b[valid_chunks].float())
     G = torch.mean(p[valid_chunks])
-    N = self.config.target_token_length
+    N = self.target_len
     ratio_loss = (N / (N - 1.0)) * ((N - 1.0) * F * G + (1.0 - F) * (1.0 - G)) + inner_ratio_loss
     
     decoded = self.decoder(upsampled_x + self.proj(enc_out))
     if self.rms_d is not None:
       decoded = self.rms_d(decoded)
 
-    return decoded, ratio_loss, b
+    return decoded, ratio_loss, ([b] + inner_b if return_hierarchy else b)

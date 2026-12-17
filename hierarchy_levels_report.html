@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Multi-Level Hierarchical Chunking: Levels 1, 2, and 3</title>
+  <style>
+    body {
+      margin: 0;
+      background: #fff;
+      color: #191919;
+      font: 16px/1.6 Georgia, "Times New Roman", serif;
+    }
+    main {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 48px 24px 64px;
+    }
+    h1 {
+      font-size: 26px;
+      line-height: 1.25;
+      margin: 0 0 10px;
+      text-align: center;
+      font-weight: normal;
+    }
+    .subtitle {
+      text-align: center;
+      font-size: 14px;
+      color: #555;
+      margin: 0 0 28px;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 34px 0 10px;
+      font-weight: normal;
+      border-bottom: 1px solid #ddd;
+      padding-bottom: 4px;
+    }
+    h3 {
+      font-size: 15px;
+      margin: 22px 0 6px;
+      font-weight: 600;
+    }
+    p {
+      margin: 0 0 12px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 20px;
+      border-top: 2px solid #191919;
+      border-bottom: 2px solid #191919;
+      font-variant-numeric: lining-nums tabular-nums;
+      font-size: 14.5px;
+    }
+    th, td {
+      padding: 7px 10px;
+      text-align: right;
+    }
+    th:first-child, td:first-child,
+    th:last-child, td:last-child {
+      text-align: left;
+    }
+    thead tr {
+      border-bottom: 1px solid #191919;
+    }
+    .best {
+      font-weight: 700;
+    }
+    .level-label {
+      font-size: 13px;
+      color: #444;
+      margin: 10px 0 3px;
+    }
+    .chunks {
+      font: 13.5px/1.85 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      padding: 8px 10px;
+      border: 1px solid #e2e2e2;
+      background: #fafafa;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0 0 10px;
+    }
+    .c0 { background: #dbeafe; border-right: 1px solid #fff; }
+    .c1 { background: #fef3c7; border-right: 1px solid #fff; }
+    .note {
+      font-size: 14px;
+      color: #444;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Multi-Level Hierarchical Byte Chunking: Levels 1, 2, and 3</h1>
+    <p class="subtitle">
+      English Wikipedia (269 MB) &middot; RoPE Transformer + Progressive Widening &middot;
+      1,500 steps, batch size 32, context 512 bytes, target chunk ratio 4, bfloat16 (RTX 3080 Ti)
+    </p>
+
+    <p>
+      We extend <code>HChunking</code> to support arbitrary chunking depth with progressive hidden-dimension widening
+      across stages and evaluate 1-, 2-, and 3-level autoregressive models under an identical 1,500-step budget.
+    </p>
+
+    <h2>1. Validation Results</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Configuration</th>
+          <th>Params</th>
+          <th>Time</th>
+          <th>Val BPB (&darr;)</th>
+          <th>Induced Chunk Lengths (160B Sample)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Level 1 <code>(256)</code></td>
+          <td>8,221,952</td>
+          <td>121.3s</td>
+          <td>2.3771</td>
+          <td>L1: 54 chunks (avg 2.96 B)</td>
+        </tr>
+        <tr>
+          <td>Level 2 <code>(256, 384)</code></td>
+          <td>21,865,344</td>
+          <td>172.2s</td>
+          <td class="best">2.3415</td>
+          <td>L1: 59 (2.71 B) &rarr; L2: 23 (6.96 B)</td>
+        </tr>
+        <tr>
+          <td>Level 3 <code>(256, 384, 512)</code></td>
+          <td>43,920,384</td>
+          <td>211.3s</td>
+          <td>2.3575</td>
+          <td>L1: 60 (2.67 B) &rarr; L2: 12 (13.33 B) &rarr; L3: 5 (32.00 B)</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>2. Induced Chunk Boundaries on Held-Out Text</h2>
+    <p class="note">
+      Original 160-byte validation snippet:
+      <code>n. It is not known to occur in the Red Sea. Adults of the species are normally found in coral reefs and lagoon environments at a depth of 1 to 6 m (3 to 20 ft).</code>
+    </p>
+
+    <h3>Level 1 &mdash; <code>(256)</code>, Val BPB = 2.3771</h3>
+    <div class="level-label">L1 (54 chunks, avg 2.96 B):</div>
+    <div class="chunks">n|. |It| |is| |not| |known |to| |occur |in |t|h|e Red |Sea|. |Adult|s| |of |t|h|e spe|cies| |are| |normally| |found |in |coral reef|s| |and |lagoon |environment|s| |at |a |dept|h |of 1 |to| 6 m |(3 |to| 20 |ft|)|.</div>
+
+    <h3>Level 2 &mdash; <code>(256, 384)</code>, Val BPB = 2.3415</h3>
+    <div class="level-label">L1 (59 chunks, avg 2.71 B):</div>
+    <div class="chunks">n|. |I|t |is |not |known| to| |oc|cu|r| |in| the |Re|d |Sea|. |Adults |of the |species |are |norma|l|ly |found |in| |cora|l| |reefs |and |la|goon| |environments |at |a |dep|th |o|f |1| to| |6| |m |(|3| to| |20| |f|t)|.</div>
+    <div class="level-label">L2 (23 chunks, avg 6.96 B):</div>
+    <div class="chunks">n. |It |is |not known to| |occur in the Red |Sea. |Adults |of the |species |are |normally found in coral| reefs and |lagoon |environments at a depth of |1| to |6| |m |(3| to| 20 ft).</div>
+
+    <h3>Level 3 &mdash; <code>(256, 384, 512)</code>, Val BPB = 2.3575</h3>
+    <div class="level-label">L1 (60 chunks, avg 2.67 B):</div>
+    <div class="chunks">n|. |I|t| |is| no|t| k|now|n to |o|c|cur |in t|he| Re|d S|ea|. |A|dult|s| |of t|he| s|pe|ci|es| |are| no|rma|l|ly| found |in co|ra|l |r|ee|fs| |and lagoon e|n|viron|me|nt|s| |at| |a| depth |of 1 to 6 m |(3 to 20 f|t|)|.</div>
+    <div class="level-label">L2 (12 chunks, avg 13.33 B):</div>
+    <div class="chunks">n|. It is not known to o|ccur |in t|he Red Sea|. A|dult|s of t|he species are| normally found in co|ral reefs and lagoon environments at| a depth of 1 to 6 m (3 to 20 ft).</div>
+    <div class="level-label">L3 (5 chunks, avg 32.00 B):</div>
+    <div class="chunks">n. It is not known to occur |in t|he Red Sea. Adults of t|he species are normally found in co|ral reefs and lagoon environments at a depth of 1 to 6 m (3 to 20 ft).</div>
+
+    <h2>3. Observations</h2>
+    <p>
+      Adding a second hierarchy level improves validation BPB from <strong>2.3771</strong> to <strong>2.3415</strong>,
+      grouping words into short phrases (<code>"not known to"</code>, <code>"occur in the Red"</code>,
+      <code>"normally found in coral"</code>, <code>"environments at a depth of"</code>).
+      Adding a third level produces a clear three-tier hierarchy: L1 stays at morpheme/subword scale (2.67 B),
+      L2 forms phrase-level chunks (13.33 B), and L3 forms clause-level spans (32.00 B, such as
+      <code>"ral reefs and lagoon environments at a depth of 1 to 6 m (3 to 20 ft)."</code>).
+      At 1,500 steps, Level 3 (43.9M params) trails Level 2 (21.9M params) slightly in BPB (2.3575 vs. 2.3415)
+      due to its 2&times; parameter count under a fixed step budget.
+    </p>
+  </main>
+
+  <script>
+    document.querySelectorAll(".chunks").forEach((el) => {
+      const parts = el.textContent.split("|");
+      el.textContent = "";
+      parts.forEach((p, idx) => {
+        const span = document.createElement("span");
+        span.className = idx % 2 === 0 ? "c0" : "c1";
+        span.textContent = p;
+        el.appendChild(span);
+      });
+    });
+  </script>
+</body>
+</html>
